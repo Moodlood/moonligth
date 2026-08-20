@@ -1,0 +1,12 @@
+build/
+deploy/
+models/
+.vscode/
+*.db
+*.log
+gestures.json
+config.json
+CMakeCache.txt
+CMakeFiles/
+Makefile
+cmake_install.cmake
