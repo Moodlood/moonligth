@@ -22,7 +22,7 @@ Moonlight is a completely native, blazing fast AI assistant designed for Windows
 
 ## Gesture Controls
 
-Moonlight allows you to control your PC purely through hand tracking via your webcam. 
+Moonlight allows you to control your PC purely through hand tracking via your webcam or via voice command to the local model. 
 
 **Right Hand (Navigation & Clicks)**
 - **Index Pinch:** Left Click
