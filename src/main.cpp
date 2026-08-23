@@ -177,7 +177,11 @@ int main(int argc, char** argv) {
     bool useGpu = (g_backend == "gpu" || g_backend == "auto");
 
     // ─── Initialize Core Services ──────────────────────────────────────────────
-    moonlight::vision::VisionEngine visionEngine("../mediapipe_cmake/", g_camWidth, g_camHeight, visionBackend);
+    std::string visionBasePath = "../mediapipe_cmake/";
+    if (std::ifstream("mediapipe_models/hand_landmarker/models/hand_landmark_full.mnn").good()) {
+        visionBasePath = "mediapipe_models/";
+    }
+    moonlight::vision::VisionEngine visionEngine(visionBasePath, g_camWidth, g_camHeight, visionBackend);
     
     if (!visionEngine.initialize()) {
         overlay.stop();

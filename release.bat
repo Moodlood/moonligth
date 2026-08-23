@@ -31,6 +31,8 @@ xcopy "C:\msys64\ucrt64\share\tessdata" "deploy\tessdata" /I /Y /Q >nul
 echo [3/3] Copying AI, Vision dependencies, and Runtime DLLs...
 copy "mediapipe_cmake\build\libvision_hand_landmarker.dll" "deploy\" >nul
 copy "mediapipe_cmake\hand_landmarker.task" "deploy\" >nul
+xcopy "mediapipe_cmake\hand_detector\models" "deploy\mediapipe_models\hand_detector\models" /I /Y /S /Q >nul
+xcopy "mediapipe_cmake\hand_landmarker\models" "deploy\mediapipe_models\hand_landmarker\models" /I /Y /S /Q >nul
 copy "C:\msys64\ucrt64\bin\libsqlite3-0.dll" "deploy\" >nul
 copy "C:\msys64\ucrt64\bin\lua54.dll" "deploy\" >nul
 copy "C:\msys64\ucrt64\bin\libwinpthread-1.dll" "deploy\" >nul
