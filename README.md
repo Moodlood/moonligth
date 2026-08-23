@@ -20,7 +20,22 @@ Moonlight is a completely native, blazing fast AI assistant designed for Windows
 -  **Dynamic Lua Plugin System:** Extend Moonlight's voice commands by writing simple `.lua` scripts! Tie voice intents to keyboard macros, app launchers, and more.
 -  **Contextual Memory:** Moonlight remembers your past conversations utilizing a local SQLite database to maintain context.
 
-##  Installation & Build
+## 🖐️ Gesture Controls
+
+Moonlight allows you to control your PC purely through hand tracking via your webcam. 
+
+**Right Hand (Navigation & Clicks)**
+- **Index Pinch:** Left Click
+- **Middle Pinch:** Right Click
+- **Fist Hold (1 sec):** Toggle Voice Assistant
+
+**Left Hand (Media & Scrolling)**
+- **Index Pinch:** Scroll (Move hand up/down)
+- **Middle Pinch:** Volume Control
+- **Ring Pinch:** Swipe Navigation
+- **Thumb Out:** Media Play/Pause
+
+## 📦 Installation & Build
 
 Moonlight is built using the MSYS2 UCRT64 toolchain on Windows.
 
