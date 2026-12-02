@@ -1,7 +1,7 @@
-cmake_minimum_required(VERSION 3.14)
-project(Moonlight LANGUAGES C CXX RC)
+cmake_minimum_required(VERSION 3.20)
+project(Moonlight VERSION 1.1.0 LANGUAGES C CXX RC)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # ─── Paths to pre-built dependencies ─────────────────────────────────────────
@@ -50,16 +50,17 @@ endif()
 
 message(STATUS "Found vision_hand_landmarker: ${VISION_HAND_LANDMARKER}")
 
+# ─── Llama.cpp (native LLM — replaces Ollama) ───────────────────────────────
+# LLAMA_STANDALONE is automatically OFF when added as subdirectory,
+# which disables tests/tools/examples/server. We only need the core library.
+# Must be added before whisper.cpp so whisper.cpp reuses llama.cpp's newer ggml target.
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+add_subdirectory(llama.cpp)
+
 # ─── Whisper.cpp ─────────────────────────────────────────────────────────────
 set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 add_subdirectory(whisper.cpp)
-
-# ─── Llama.cpp (native LLM — replaces Ollama) ───────────────────────────────
-# LLAMA_STANDALONE is automatically OFF when added as subdirectory,
-# which disables tests/tools/examples/server. We only need the core library.
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-add_subdirectory(llama.cpp)
 
 # ─── ImGui ───────────────────────────────────────────────────────────────────
 include_directories(${CMAKE_SOURCE_DIR}/imgui)
@@ -90,6 +91,8 @@ add_executable(moonlight
     imgui/backends/imgui_impl_win32.cpp
     imgui/backends/imgui_impl_dx11.cpp
 )
+
+target_compile_definitions(moonlight PRIVATE MOONLIGHT_VERSION="${PROJECT_VERSION}")
 
 target_link_libraries(moonlight
     ${VISION_HAND_LANDMARKER}

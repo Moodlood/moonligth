@@ -158,20 +158,29 @@ void runCalibration(CalibState& state, double timestamp, const std::vector<BoxKp
 }
 
 // ─── Main ────────────────────────────────────────────────────────────────────
+#ifndef MOONLIGHT_VERSION
+#define MOONLIGHT_VERSION "1.1.0"
+#endif
+
 int main(int argc, char** argv) {
-    SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
-    
     bool startHidden = false;
     for (int i = 1; i < argc; ++i) {
-        if (std::string(argv[i]) == "--hidden") startHidden = true;
+        std::string arg(argv[i]);
+        if (arg == "--version" || arg == "-v") {
+            std::cout << "Moonlight v" << MOONLIGHT_VERSION << std::endl;
+            return 0;
+        }
+        if (arg == "--hidden") startHidden = true;
     }
+
+    SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
     
     if (startHidden) {
         HWND console = GetConsoleWindow();
         ShowWindow(console, SW_HIDE);
     }
     
-    std::cout << "Moonlight Native Starting..." << std::endl;
+    std::cout << "Moonlight Native v" << MOONLIGHT_VERSION << " Starting..." << std::endl;
     loadOrGenerateConfig("config.json");
     
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
