@@ -80,6 +80,7 @@ add_executable(moonlight
     src/ocr/OcrEngine.cpp
     src/utils/HardwareDetector.cpp
     src/utils/ModelDownloader.cpp
+    src/network/MoodlinkBridge.cpp
     moonlight.rc
     
     imgui/imgui.cpp

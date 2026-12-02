@@ -74,8 +74,8 @@ std::string HardwareDetector::getRecommendedWhisperModel(HardwareTier tier) {
 
 std::string HardwareDetector::getRecommendedLlmModel(HardwareTier tier) {
     switch(tier) {
-        case HardwareTier::LOW: return "smollm-135m.gguf"; // Q8/Q4 135M parameters
-        case HardwareTier::MID: return "qwen2-0.5b-instruct-q4_k_m.gguf"; // 0.5B parameters
+        case HardwareTier::LOW: return "smollm-135m.gguf"; // 135M parameters, fastest
+        case HardwareTier::MID: return "qwen2.5-coder-1.5b.gguf"; // 1.5B parameters, ~1GB
         case HardwareTier::HIGH: return "llama-3-8b-instruct-q4_k_m.gguf"; // 8B parameters
         default: return "smollm-135m.gguf";
     }

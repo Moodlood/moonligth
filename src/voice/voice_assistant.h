@@ -7,9 +7,8 @@ namespace moonlight {
 namespace db {
 class ContextManager;
 }
-namespace ocr {
-class OcrEngine;
-}
+namespace ocr { class OcrEngine; }
+namespace network { class MoodlinkBridge; }
 }
 
 // Initialize audio, whisper, and the native LLM engine
@@ -21,6 +20,7 @@ bool initVoiceAssistant(const std::string& whisperModelPath,
 
 void setContextManager(moonlight::db::ContextManager* db);
 void setOcrEngine(moonlight::ocr::OcrEngine* ocr);
+void setMoodlinkBridge(moonlight::network::MoodlinkBridge* bridge);
 
 // Toggle recording state
 void setVoiceRecording(bool record);
@@ -35,5 +35,6 @@ void resetSilenceData();
 
 // TTS — exposed for use by plugins and other modules
 void speakText(const std::string& text);
+void speakProactive(const std::string& text);
 
 #endif

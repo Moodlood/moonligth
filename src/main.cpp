@@ -1,3 +1,4 @@
+#include <winsock2.h>
 #include <iostream>
 #include <cmath>
 #include <iostream>
@@ -20,6 +21,7 @@
 #include "utils/Profiler.h"
 #include "utils/HardwareDetector.h"
 #include "utils/ModelDownloader.h"
+#include "network/MoodlinkBridge.h"
 #include "json.hpp"
 
 // ─── Global State for Shutdown ──────────────────────────────────────────────
@@ -159,6 +161,16 @@ void runCalibration(CalibState& state, double timestamp, const std::vector<BoxKp
 int main(int argc, char** argv) {
     SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
     
+    bool startHidden = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) == "--hidden") startHidden = true;
+    }
+    
+    if (startHidden) {
+        HWND console = GetConsoleWindow();
+        ShowWindow(console, SW_HIDE);
+    }
+    
     std::cout << "Moonlight Native Starting..." << std::endl;
     loadOrGenerateConfig("config.json");
     
@@ -168,7 +180,14 @@ int main(int argc, char** argv) {
     std::cout << "[*] Screen resolution: " << screenW << "x" << screenH << std::endl;
 
     moonlight::ui::OverlayRenderer overlay(screenW, screenH);
-    overlay.start();
+    // Don't show HUD immediately if starting hidden
+    if (!startHidden) {
+        overlay.start();
+    } else {
+        // We still need the renderer initialized, but maybe not visible
+        overlay.start();
+        overlay.toggleHUD(); // Hide it initially
+    }
 
     moonlight::input::WindowsInputController inputController;
 
@@ -212,6 +231,27 @@ int main(int argc, char** argv) {
     // Auto-discover plugins from the plugins/ folder
     luaEngine.loadPluginsFromFolder("plugins");
 
+    // ─── Native MoodLink Bridge ──────────────────────────────────────────────
+    moonlight::network::MoodlinkBridge moodlinkBridge(59000, &overlay, &contextManager);
+    moodlinkBridge.start();
+    setMoodlinkBridge(&moodlinkBridge);
+
+    // ─── Proactive Startup Greeting (async to avoid blocking main thread) ────
+    {
+        std::string username = contextManager.getMemory("username");
+        std::string lastWorkspace = contextManager.getMemory("last_workspace");
+        
+        if (username.empty()) {
+            speakProactive("Hello, I am Moonlight. What should I call you?");
+        } else {
+            if (!lastWorkspace.empty()) {
+                speakProactive("Nice to see you again " + username + ", want to pick up from " + lastWorkspace + " or you have something else in mind?");
+            } else {
+                speakProactive("Nice to see you again " + username + ", what are we working on today?");
+            }
+        }
+    }
+
     auto t_start = std::chrono::high_resolution_clock::now();
     int frames = 0;
     float fps = 0.0f;
@@ -233,19 +273,27 @@ int main(int argc, char** argv) {
     cv::Mat frame;
     std::vector<BoxKp3> handResults;
 
-    // Adaptive frame rate: slow down when idle to save CPU
+    // Adaptive frame rate: skip inference when idle to save CPU
     int idleFrameCount = 0;
     const int IDLE_THRESHOLD = g_idleTimeoutFrames;
-    const int IDLE_WAIT_MS = 1000 / (g_idleFpsThrottle > 0 ? g_idleFpsThrottle : 1);
-    const int ACTIVE_WAIT_MS = 1;
+    const int IDLE_SLEEP_MS = 16; // ~60fps cap when idle, avoids CPU spin
+    std::string lastWrittenWorkspaceTitle; // Track to avoid redundant SQLite writes
 
     cv::namedWindow("Moonlight", cv::WINDOW_AUTOSIZE);
 
     while (g_running) {
         moonlight::utils::ScopedTimer mainLoopTimer("MainLoop_Total");
         
+        // When idle for a while, sleep briefly to reduce CPU usage (~60fps idle cap)
+        // This replaces the old cv::waitKey(83ms) blocking approach which froze the main loop
+        bool isIdle = (idleFrameCount > IDLE_THRESHOLD && !isConversationMode);
+        if (isIdle) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(IDLE_SLEEP_MS));
+        }
+
         auto vision_start = std::chrono::high_resolution_clock::now();
-        bool skipInference = isVoiceRecording || isAssistantBusy();
+        // Skip inference when voice is active OR when idle (no hands detected for a while)
+        bool skipInference = isVoiceRecording || isAssistantBusy() || isIdle;
         if (!visionEngine.processNextFrame(frame, handResults, skipInference)) {
             break;
         }
@@ -378,12 +426,29 @@ int main(int argc, char** argv) {
         tData.leftPinchConf = gestureEngine.getLeftPinchConfidence();
         tData.visionLatencyMs = visionLatencyMs;
         
-        // Basic RAM/CPU stats
+        // Basic RAM/CPU stats & Workspace tracking
         PROCESS_MEMORY_COUNTERS pmc;
         if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) {
             tData.ramUsageMB = pmc.WorkingSetSize / (1024.0f * 1024.0f);
         }
-        tData.cpuUsage = 0.0f; // Advanced CPU calculation omitted for brevity
+        
+        // Very basic CPU estimation for the whole system (simplified)
+        tData.cpuUsage = 0.0f; 
+
+        // Workspace tracking (sample every ~30 frames, only write on change)
+        if (frames == 0) {
+            HWND fgw = GetForegroundWindow();
+            if (fgw) {
+                char windowTitle[256];
+                if (GetWindowTextA(fgw, windowTitle, sizeof(windowTitle)) > 0) {
+                    std::string title(windowTitle);
+                    if (title != "Moonlight" && title != "Program Manager" && title != lastWrittenWorkspaceTitle) {
+                        contextManager.setMemory("last_workspace", title);
+                        lastWrittenWorkspaceTitle = title;
+                    }
+                }
+            }
+        }
         
         std::string aiState = "IDLE";
         if (isConversationMode) {
@@ -393,8 +458,8 @@ int main(int argc, char** argv) {
         overlay.setTelemetry(tData);
 
         cv::imshow("Moonlight", frame);
-        int waitMs = (idleFrameCount > IDLE_THRESHOLD && !isConversationMode) ? IDLE_WAIT_MS : ACTIVE_WAIT_MS;
-        int key = cv::waitKey(waitMs);
+        // Always use waitKey(1) for non-blocking message pump — never block here
+        int key = cv::waitKey(1);
         if (key == 27) break; // ESC to quit
         if (key == 123) overlay.toggleHUD(); // F12 to toggle HUD
         
@@ -414,6 +479,7 @@ int main(int argc, char** argv) {
         }
     }
 
+    moodlinkBridge.stop();
     cleanupVoiceAssistant();
     overlay.stop();
     cv::destroyAllWindows();

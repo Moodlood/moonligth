@@ -17,6 +17,7 @@ if exist deploy rmdir /s /q deploy
 mkdir deploy
 mkdir deploy\models
 mkdir deploy\plugins
+mkdir deploy\scripts
 
 echo [2/3] Copying application and configs...
 copy build\moonlight.exe deploy\ >nul
@@ -24,6 +25,7 @@ copy gestures.json deploy\ >nul
 copy config.json deploy\ >nul
 copy plugin.lua deploy\ >nul
 copy plugins\* deploy\plugins\ >nul
+copy scripts\* deploy\scripts\ >nul
 if exist models\ggml-tiny.en.bin copy models\ggml-tiny.en.bin deploy\models\ >nul
 if exist models\smollm-135m.gguf copy models\smollm-135m.gguf deploy\models\ >nul
 xcopy "C:\msys64\ucrt64\share\tessdata" "deploy\tessdata" /I /Y /Q >nul

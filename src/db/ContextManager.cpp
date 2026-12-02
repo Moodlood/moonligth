@@ -38,6 +38,15 @@ bool ContextManager::initialize() {
         );
     )";
 
+    // Create reminders table
+    const char* createRemindersSQL = R"(
+        CREATE TABLE IF NOT EXISTS reminders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            target_time INTEGER NOT NULL,
+            message TEXT NOT NULL
+        );
+    )";
+
     char* errMsg = nullptr;
     if (sqlite3_exec(db_, createMemorySQL, nullptr, nullptr, &errMsg) != SQLITE_OK) {
         std::cerr << "[DB] Failed to create memory table: " << errMsg << std::endl;
@@ -47,6 +56,12 @@ bool ContextManager::initialize() {
 
     if (sqlite3_exec(db_, createConversationSQL, nullptr, nullptr, &errMsg) != SQLITE_OK) {
         std::cerr << "[DB] Failed to create conversation table: " << errMsg << std::endl;
+        sqlite3_free(errMsg);
+        return false;
+    }
+
+    if (sqlite3_exec(db_, createRemindersSQL, nullptr, nullptr, &errMsg) != SQLITE_OK) {
+        std::cerr << "[DB] Failed to create reminders table: " << errMsg << std::endl;
         sqlite3_free(errMsg);
         return false;
     }
@@ -183,6 +198,55 @@ std::string ContextManager::getRecentConversationsAsString(int limit) {
         result += "- " + entry.role + ": " + entry.content + "\n";
     }
     return result;
+}
+
+// ─── Reminders ───────────────────────────────────────────────────────────────
+
+bool ContextManager::addReminder(int target_time_sec, const std::string& message) {
+    if (!db_) return false;
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = "INSERT INTO reminders (target_time, message) VALUES (?, ?);";
+    bool success = false;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+        sqlite3_bind_int(stmt, 1, target_time_sec);
+        sqlite3_bind_text(stmt, 2, message.c_str(), -1, SQLITE_STATIC);
+        if (sqlite3_step(stmt) == SQLITE_DONE) success = true;
+        sqlite3_finalize(stmt);
+    }
+    return success;
+}
+
+std::vector<ReminderEntry> ContextManager::getDueReminders(int current_time_sec) {
+    std::vector<ReminderEntry> results;
+    if (!db_) return results;
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = "SELECT id, target_time, message FROM reminders WHERE target_time <= ?;";
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+        sqlite3_bind_int(stmt, 1, current_time_sec);
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            ReminderEntry entry;
+            entry.id = sqlite3_column_int(stmt, 0);
+            entry.target_time = sqlite3_column_int(stmt, 1);
+            const unsigned char* msg = sqlite3_column_text(stmt, 2);
+            if (msg) entry.message = reinterpret_cast<const char*>(msg);
+            results.push_back(entry);
+        }
+        sqlite3_finalize(stmt);
+    }
+    return results;
+}
+
+bool ContextManager::deleteReminder(int id) {
+    if (!db_) return false;
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = "DELETE FROM reminders WHERE id = ?;";
+    bool success = false;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+        sqlite3_bind_int(stmt, 1, id);
+        if (sqlite3_step(stmt) == SQLITE_DONE) success = true;
+        sqlite3_finalize(stmt);
+    }
+    return success;
 }
 
 } // namespace db

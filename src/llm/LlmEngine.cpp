@@ -57,9 +57,13 @@ bool LlmEngine::initialize(const std::string& modelPath, int nThreads, bool useG
     llama_sampler_chain_params sparams = llama_sampler_chain_default_params();
     m_sampler = llama_sampler_chain_init(sparams);
 
-    // Temperature 0.7 + top-p 0.9 → diverse but coherent voice-assistant replies
-    llama_sampler_chain_add(m_sampler, llama_sampler_init_temp(0.7f));
-    llama_sampler_chain_add(m_sampler, llama_sampler_init_top_p(0.9f, 1));
+    // Temperature 0.3 + top-p 0.8 + top-k 40 → deterministic, structured output from small models
+    llama_sampler_chain_add(m_sampler, llama_sampler_init_top_k(40));
+    llama_sampler_chain_add(m_sampler, llama_sampler_init_top_p(0.8f, 1));
+    llama_sampler_chain_add(m_sampler, llama_sampler_init_min_p(0.05f, 1));
+    llama_sampler_chain_add(m_sampler, llama_sampler_init_temp(0.3f));
+    llama_sampler_chain_add(m_sampler, llama_sampler_init_penalties(
+        llama_vocab_n_tokens(m_vocab), 64, 1.1f, 0.0f, 0.0f));
     llama_sampler_chain_add(m_sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
     char desc[256];
@@ -111,8 +115,8 @@ std::string LlmEngine::formatPrompt(const std::string& systemPrompt,
     sysMsg.content = systemPrompt.c_str();
     messages.push_back(sysMsg);
     
-    // Add rolling history (last 6 messages for context window efficiency)
-    int startIdx = std::max(0, (int)m_history.size() - 6);
+    // Add rolling history (last 4 messages = 2 turns, conserves context window)
+    int startIdx = std::max(0, (int)m_history.size() - 4);
     for (int i = startIdx; i < (int)m_history.size(); ++i) {
         llama_chat_message msg;
         msg.role = m_history[i].role.c_str();
@@ -238,8 +242,8 @@ std::string LlmEngine::chat(const std::string& userMessage, const std::string& s
     m_history.push_back({"user", userMessage});
     m_history.push_back({"assistant", response});
 
-    // Keep history bounded (last 6 messages = 3 turns)
-    while (m_history.size() > 6) {
+    // Keep history bounded (last 4 messages = 2 turns)
+    while (m_history.size() > 4) {
         m_history.erase(m_history.begin());
     }
 

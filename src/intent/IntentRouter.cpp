@@ -1,12 +1,16 @@
+#include <winsock2.h>
 #include "IntentRouter.h"
 #include <iostream>
 #include <windows.h>
 #include <algorithm>
+#include "../network/MoodlinkBridge.h"
+#include "../db/ContextManager.h"
+#include "../ocr/OcrEngine.h"
 
 // ─── Registry ────────────────────────────────────────────────────────────────
 
-std::unordered_map<std::string, IntentHandler>& IntentRouter::getRegistry() {
-    static std::unordered_map<std::string, IntentHandler> registry;
+std::unordered_map<std::string, IntentRouter::IntentHandler>& IntentRouter::getRegistry() {
+    static std::unordered_map<std::string, IntentRouter::IntentHandler> registry;
     return registry;
 }
 
@@ -31,7 +35,9 @@ void IntentRouter::initBuiltinHandlers() {
     // ── open_application ─────────────────────────────────────────────────
     registerHandler("open_application", [](const std::string& target, 
                                             const std::unordered_map<std::string, std::string>& params,
-                                            moonlight::ocr::OcrEngine* ocr) -> bool {
+                                            moonlight::ocr::OcrEngine* ocr,
+                                            moonlight::network::MoodlinkBridge* bridge,
+                                            moonlight::db::ContextManager* context) -> bool {
         std::string lowerTarget = target;
         std::transform(lowerTarget.begin(), lowerTarget.end(), lowerTarget.begin(), ::tolower);
 
@@ -71,7 +77,9 @@ void IntentRouter::initBuiltinHandlers() {
     // ── system_control ───────────────────────────────────────────────────
     registerHandler("system_control", [](const std::string& target,
                                           const std::unordered_map<std::string, std::string>& params,
-                                          moonlight::ocr::OcrEngine* ocr) -> bool {
+                                          moonlight::ocr::OcrEngine* ocr,
+                                          moonlight::network::MoodlinkBridge* bridge,
+                                          moonlight::db::ContextManager* context) -> bool {
         std::string lowerTarget = target;
         std::transform(lowerTarget.begin(), lowerTarget.end(), lowerTarget.begin(), ::tolower);
 
@@ -92,7 +100,9 @@ void IntentRouter::initBuiltinHandlers() {
     // ── read_screen / ocr ────────────────────────────────────────────────
     registerHandler("read_screen", [](const std::string& target,
                                        const std::unordered_map<std::string, std::string>& params,
-                                       moonlight::ocr::OcrEngine* ocr) -> bool {
+                                       moonlight::ocr::OcrEngine* ocr,
+                                       moonlight::network::MoodlinkBridge* bridge,
+                                       moonlight::db::ContextManager* context) -> bool {
         if (ocr) {
             POINT pt;
             if (GetCursorPos(&pt)) {
@@ -110,13 +120,96 @@ void IntentRouter::initBuiltinHandlers() {
     });
     // Alias
     reg["ocr"] = reg["read_screen"];
+
+    // ── send_sms ─────────────────────────────────────────────────────────
+    registerHandler("send_sms", [](const std::string& target,
+                                   const std::unordered_map<std::string, std::string>& params,
+                                   moonlight::ocr::OcrEngine* ocr,
+                                   moonlight::network::MoodlinkBridge* bridge,
+                                   moonlight::db::ContextManager* context) -> bool {
+        if (!bridge) {
+            std::cerr << "[IntentRouter] Cannot send SMS. MoodlinkBridge not available." << std::endl;
+            return false;
+        }
+        std::string msg = "";
+        auto it = params.find("message");
+        if (it != params.end()) msg = it->second;
+
+        std::string payload = "{\"type\":\"send_sms\", \"target\":\"" + target + "\", \"message\":\"" + msg + "\"}";
+        return bridge->sendCommand(payload);
+    });
+
+    // ── make_call ────────────────────────────────────────────────────────
+    registerHandler("make_call", [](const std::string& target,
+                                    const std::unordered_map<std::string, std::string>& params,
+                                    moonlight::ocr::OcrEngine* ocr,
+                                    moonlight::network::MoodlinkBridge* bridge,
+                                    moonlight::db::ContextManager* context) -> bool {
+        if (!bridge) {
+            std::cerr << "[IntentRouter] Cannot make call. MoodlinkBridge not available." << std::endl;
+            return false;
+        }
+        std::string payload = "{\"type\":\"make_call\", \"target\":\"" + target + "\"}";
+        return bridge->sendCommand(payload);
+    });
+
+    // ── schedule_reminder ────────────────────────────────────────────────
+    registerHandler("schedule_reminder", [](const std::string& target,
+                                            const std::unordered_map<std::string, std::string>& params,
+                                            moonlight::ocr::OcrEngine* ocr,
+                                            moonlight::network::MoodlinkBridge* bridge,
+                                            moonlight::db::ContextManager* context) -> bool {
+        if (!context) return false;
+        int delay_minutes = 0;
+        auto it = params.find("delay_minutes");
+        if (it != params.end()) {
+            try { delay_minutes = std::stoi(it->second); } catch(...) {}
+        }
+        if (delay_minutes <= 0) delay_minutes = 5;
+        
+        int target_time = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count() + (delay_minutes * 60);
+            
+        return context->addReminder(target_time, target);
+    });
+
+    // ── fetch_info ───────────────────────────────────────────────────────
+    registerHandler("fetch_info", [](const std::string& target,
+                                     const std::unordered_map<std::string, std::string>& params,
+                                     moonlight::ocr::OcrEngine* ocr,
+                                     moonlight::network::MoodlinkBridge* bridge,
+                                     moonlight::db::ContextManager* context) -> bool {
+        if (!context) return false;
+        std::string lowerTarget = target;
+        std::transform(lowerTarget.begin(), lowerTarget.end(), lowerTarget.begin(), ::tolower);
+        
+        if (lowerTarget == "weather") {
+            // Simple synchronous powershell fetch (blocking for a second)
+            std::string cmd = "powershell -Command \"(Invoke-RestMethod -Uri 'https://wttr.in/?format=j1').current_condition[0].temp_C + 'C, ' + (Invoke-RestMethod -Uri 'https://wttr.in/?format=j1').current_condition[0].weatherDesc[0].value\" > .weather.tmp";
+            system(cmd.c_str());
+            
+            char buffer[256];
+            FILE* f = fopen(".weather.tmp", "r");
+            if (f) {
+                if (fgets(buffer, sizeof(buffer), f)) {
+                    context->setMemory("weather_data", buffer);
+                    std::cout << "[IntentRouter] Weather fetched: " << buffer << std::endl;
+                }
+                fclose(f);
+            }
+            return true;
+        }
+        return false;
+    });
 }
 
 // ─── Router ─────────────────────────────────────────────────────────────────
 
 bool IntentRouter::route(const std::string& intent, const std::string& target, 
                           const std::unordered_map<std::string, std::string>& parameters, 
-                          moonlight::ocr::OcrEngine* ocrEngine) {
+                          moonlight::ocr::OcrEngine* ocrEngine,
+                          moonlight::network::MoodlinkBridge* bridge,
+                          moonlight::db::ContextManager* context) {
     std::cout << "[IntentRouter] Received Intent: '" << intent << "' Target: '" << target << "'" << std::endl;
 
     std::string lowerIntent = intent;
@@ -125,7 +218,7 @@ bool IntentRouter::route(const std::string& intent, const std::string& target,
     auto& registry = getRegistry();
     auto it = registry.find(lowerIntent);
     if (it != registry.end()) {
-        return it->second(target, parameters, ocrEngine);
+        return it->second(target, parameters, ocrEngine, bridge, context);
     }
 
     std::cerr << "[IntentRouter] Unknown intent: '" << intent << "'" << std::endl;

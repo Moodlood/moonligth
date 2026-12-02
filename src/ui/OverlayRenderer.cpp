@@ -248,8 +248,14 @@ void OverlayRenderer::renderImGui() {
             ImGui::Spacing();
             ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.5f, 1.0f), "PROFILER DUMP");
             ImGui::Separator();
-            std::string profilerDump = moonlight::utils::Profiler::get().dumpToString();
-            ImGui::TextUnformatted(profilerDump.c_str());
+            // Cache profiler dump — refreshing every frame caused mutex contention
+            static int profilerUpdateCounter = 0;
+            static std::string cachedProfilerDump;
+            if (++profilerUpdateCounter >= 60) { // ~1 second at 60fps
+                profilerUpdateCounter = 0;
+                cachedProfilerDump = moonlight::utils::Profiler::get().dumpToString();
+            }
+            ImGui::TextUnformatted(cachedProfilerDump.c_str());
         }
         ImGui::End();
         ImGui::PopStyleColor();

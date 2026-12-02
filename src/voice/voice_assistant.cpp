@@ -1,5 +1,7 @@
 #include "voice_assistant.h"
 #include "db/ContextManager.h"
+#include "ocr/OcrEngine.h"
+#include "network/MoodlinkBridge.h"
 #include <iostream>
 #include <thread>
 #include <vector>
@@ -69,6 +71,7 @@ static void enqueueWork(std::function<void()> task) {
 static LlmEngine g_llmEngine;
 static moonlight::db::ContextManager* g_contextManager = nullptr;
 static moonlight::ocr::OcrEngine* g_ocrEngine = nullptr;
+static moonlight::network::MoodlinkBridge* g_moodlinkBridge = nullptr;
 
 void setContextManager(moonlight::db::ContextManager* db) {
     g_contextManager = db;
@@ -78,18 +81,20 @@ void setOcrEngine(moonlight::ocr::OcrEngine* ocr) {
     g_ocrEngine = ocr;
 }
 
+void setMoodlinkBridge(moonlight::network::MoodlinkBridge* bridge) {
+    g_moodlinkBridge = bridge;
+}
+
 static const std::string SYSTEM_PROMPT = 
-    "You are a helpful Windows Voice Assistant. Return ONLY valid JSON.\n"
-    "Rule 1: If the user asks a conversational question (e.g., 'What is...', 'Who is...'), return: {\"action\":\"reply\", \"reply\":\"<short response>\"}. KEEP YOUR REPLIES VERY BRIEF (1-2 sentences maximum).\n"
-    "Rule 2: If the user explicitly asks to open an app or control the PC, return: {\"action\":\"intent\", \"intent\":\"<type>\", \"target\":\"<app/setting>\", \"parameters\":{}}\n"
-    "CRITICAL: The ONLY valid intent types are 'open_application' and 'system_control'. NEVER invent new intent types (like 'ask_yesterday' or 'list_allowed_list'). If unsure, use 'reply'.\n"
-    "Examples:\n"
-    "User: How are you?\n"
-    "Assistant: {\"action\":\"reply\", \"reply\":\"I am fine, thank you!\"}\n"
-    "User: Open Google Chrome\n"
-    "Assistant: {\"action\":\"intent\", \"intent\":\"open_application\", \"target\":\"chrome\", \"parameters\":{}}\n"
-    "User: Mute the volume\n"
-    "Assistant: {\"action\":\"intent\", \"intent\":\"system_control\", \"target\":\"volume\", \"parameters\":{\"state\":\"mute\"}}";
+    "You are Moonlight, a concise and smart PC assistant. Always reply in JSON.\n"
+    "Format: {\"action\":\"reply\",\"reply\":\"your answer\"} for questions.\n"
+    "Format: {\"action\":\"intent\",\"intent\":\"open_application\",\"target\":\"app_name\",\"parameters\":{}} to open apps.\n"
+    "Format: {\"action\":\"intent\",\"intent\":\"system_control\",\"target\":\"setting\",\"parameters\":{\"state\":\"value\"}} for system control.\n"
+    "Only use intent types: open_application, system_control. For everything else, use reply.\n"
+    "Keep replies to 1-2 sentences.\n"
+    "User: How are you? -> {\"action\":\"reply\",\"reply\":\"I'm doing great!\"}\n"
+    "User: Open Chrome -> {\"action\":\"intent\",\"intent\":\"open_application\",\"target\":\"chrome\",\"parameters\":{}}\n"
+    "User: Mute volume -> {\"action\":\"intent\",\"intent\":\"system_control\",\"target\":\"volume\",\"parameters\":{\"state\":\"mute\"}}";
 
 // ─── TTS via Windows SAPI (fixes #2 COM init/uninit) ────────────────────────
 #include <objbase.h>
@@ -125,6 +130,60 @@ void speakText(const std::string& text) {
         pVoice->Speak(wstr.c_str(), SPF_DEFAULT, NULL);
         pVoice->Release();
     }
+}
+
+void speakProactive(const std::string& text) {
+    // Async: enqueue to worker thread so TTS doesn't block the main loop
+    std::string textCopy = text;
+    enqueueWork([textCopy]() {
+        if (g_contextManager) {
+            g_contextManager->addConversation("assistant", textCopy);
+        }
+        speakText(textCopy);
+    });
+}
+
+// ─── Output post-processing (clean LLM garbage) ────────────────────────────
+static std::string cleanLlmOutput(const std::string& raw) {
+    std::string output = raw;
+    
+    // 1. Truncate at the first complete JSON object
+    size_t braceStart = output.find('{');
+    if (braceStart != std::string::npos) {
+        int depth = 0;
+        size_t jsonEnd = std::string::npos;
+        for (size_t i = braceStart; i < output.size(); ++i) {
+            if (output[i] == '{') depth++;
+            else if (output[i] == '}') {
+                depth--;
+                if (depth == 0) {
+                    jsonEnd = i;
+                    break;
+                }
+            }
+        }
+        if (jsonEnd != std::string::npos) {
+            output = output.substr(braceStart, jsonEnd - braceStart + 1);
+        }
+    }
+    
+    // 2. Strip repetition — if a phrase repeats, keep only the first occurrence
+    if (output.size() > 60) {
+        size_t half = output.size() / 2;
+        std::string firstHalf = output.substr(0, half);
+        std::string secondHalf = output.substr(half);
+        // Check if the second half starts with a repeat of the beginning
+        if (secondHalf.find(firstHalf.substr(0, std::min((size_t)30, firstHalf.size()))) != std::string::npos) {
+            output = firstHalf;
+        }
+    }
+    
+    // 3. Hard cap: if output exceeds 500 chars, something went wrong
+    if (output.size() > 500) {
+        output = output.substr(0, 500);
+    }
+    
+    return output;
 }
 
 // ─── Robust JSON response parser (fixes #8) ─────────────────────────────────
@@ -169,7 +228,7 @@ static bool tryParseJsonResponse(const std::string& responseContent) {
                 }
             }
             
-            bool success = IntentRouter::route(intent, target, params, g_ocrEngine);
+            bool success = IntentRouter::route(intent, target, params, g_ocrEngine, g_moodlinkBridge, g_contextManager);
             if (!success) {
                 std::string errMsg = "I cannot open or execute " + target + ". It is not in my allowed list.";
                 speakText(errMsg);
@@ -213,12 +272,12 @@ static void callLlm(std::string promptText) {
     if (g_contextManager) {
         std::string mem = g_contextManager->getAllContextAsString();
         if (!mem.empty()) {
-            sysPrompt += "\n\n" + mem;
+            sysPrompt += "\nContext: " + mem;
         }
-        // Add recent conversation context (#9)
-        std::string recentConvos = g_contextManager->getRecentConversationsAsString(6);
+        // Add recent conversation context (compact, limited to 2 turns)
+        std::string recentConvos = g_contextManager->getRecentConversationsAsString(4);
         if (!recentConvos.empty()) {
-            sysPrompt += "\n\n" + recentConvos;
+            sysPrompt += "\n" + recentConvos;
         }
     }
 
@@ -236,10 +295,16 @@ static void callLlm(std::string promptText) {
     
     std::cout << "[Voice] Raw LLM output: " << responseContent << std::endl;
     
+    // Clean LLM output before parsing (strip garbage, repetitions, truncate)
+    std::string cleaned = cleanLlmOutput(responseContent);
+    if (cleaned != responseContent) {
+        std::cout << "[Voice] Cleaned LLM output: " << cleaned << std::endl;
+    }
+    
     // Try structured JSON parsing first, fall back to raw speech
-    if (!tryParseJsonResponse(responseContent)) {
-        if (!responseContent.empty()) {
-            speakText(responseContent);
+    if (!tryParseJsonResponse(cleaned)) {
+        if (!cleaned.empty()) {
+            speakText(cleaned);
         }
     }
 
